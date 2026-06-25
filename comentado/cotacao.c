@@ -51,10 +51,10 @@
 // para simular a oscilacao natural dos precos de mercado.
 typedef struct { char nome[16]; double base; double variacao; } Ativo;
 Ativo tabela_precos[] = {
-    { "ETH/USDT", 1300.0, 150.0 },   // Ethereum: base 1300, oscila ±150
-    { "USD/BRL",     5.0,   0.5 },   // Dolar:    base 5.00, oscila ±0.50
-    { "BTC/USDT", 42000.0, 2000.0 }, // Bitcoin:  base 42000, oscila ±2000
-    { "BNB/USDT",  310.0,  30.0 },   // BNB:      base 310, oscila ±30
+    { "ETH/USDT", 1300.0, 150.0 },
+    { "USD/BRL",     5.0,   0.5 },
+    { "BTC/USDT", 42000.0, 2000.0 },
+    { "BNB/USDT",  310.0,  30.0 },
 };
 int total_ativos = sizeof(tabela_precos) / sizeof(tabela_precos[0]);
 
@@ -74,11 +74,11 @@ double buscar_preco(char *nome) {
         if (strcmp(tabela_precos[i].nome, nome) == 0) {
             // gera variacao entre 0 e variacao_max
             double v = ((double)rand() / RAND_MAX) * tabela_precos[i].variacao;
-            if (rand() % 2) v = -v; // 50% chance de alta ou baixa
+            if (rand() % 2) v = -v;
             return tabela_precos[i].base + v;
         }
     }
-    return 0.0; // ativo nao encontrado
+    return 0.0;
 }
 
 // atender_cliente: executada pelo processo filho para UMA conexao.
@@ -100,8 +100,8 @@ void atender_cliente(int cliente_fd) {
     // === CONTENT ENRICHER: preenche campos de cotacao ===
     // A struct chegou apenas com order_id e ativo1.
     // Adicionamos os campos que sao responsabilidade DESTE servico:
-    ordem.preco1 = buscar_preco(ordem.ativo1); // preco do ativo solicitado
-    ordem.ttl_ms = TTL_MIN_MS + rand() % (TTL_MAX_MS - TTL_MIN_MS); // TTL aleatorio
+    ordem.preco1 = buscar_preco(ordem.ativo1);
+    ordem.ttl_ms = TTL_MIN_MS + rand() % (TTL_MAX_MS - TTL_MIN_MS);
     // clock_gettime: nao esta nos exemplos — captura o timestamp real do sistema.
     // CLOCK_REALTIME retorna a hora do sistema (relogio de parede).
     clock_gettime(CLOCK_REALTIME, &ordem.ts_cotacao);
@@ -139,11 +139,11 @@ int main() {
     // Configura o endereco do servidor (baseado no servidor2.c dos exemplos)
     struct sockaddr_in endereco;
     endereco.sin_family      = AF_INET;
-    endereco.sin_addr.s_addr = htonl(INADDR_ANY); // aceita conexoes em qualquer interface
-    endereco.sin_port        = htons(PORTA_COTACAO); // converte porta para formato de rede
+    endereco.sin_addr.s_addr = htonl(INADDR_ANY);
+    endereco.sin_port        = htons(PORTA_COTACAO);
     int tamanho = sizeof(endereco);
     bind(servidor_fd, (struct sockaddr *)&endereco, tamanho);
-    listen(servidor_fd, 10); // fila de ate 10 conexoes pendentes
+    listen(servidor_fd, 10);
 
     printf("[COTACAO] aguardando na porta %d...\n", PORTA_COTACAO);
 
@@ -155,7 +155,7 @@ int main() {
         // accept() bloqueia ate chegar uma conexao TCP.
         // Retorna um NOVO fd exclusivo para aquele cliente.
         int cliente_fd = accept(servidor_fd, (struct sockaddr *)&end_cliente, &tam);
-        if (cliente_fd < 0) continue; // erro no accept, tenta de novo
+        if (cliente_fd < 0) continue;
 
         // fork() cria um processo filho para atender este cliente.
         // O pai retorna imediatamente ao accept() para o proximo cliente.

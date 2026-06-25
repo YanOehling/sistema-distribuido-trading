@@ -1,19 +1,28 @@
-// compras.c — Serviço de Execução de Compras (porta 8003)
+// compras.c — servico de execucao de compras (porta 8003)
 //
-// PADRÕES:
-//   1. Content Enricher: adiciona id_recibo e ts_compra à Order.
+// PADROES:
+//   1. Content Enricher (EIP): adiciona id_recibo e ts_compra à Order.
 //      Ref: https://www.enterpriseintegrationpatterns.com/patterns/messaging/DataEnricher.html
-//   2. Suporte ao Retry Pattern: retorna STATUS_BUSY 30% das vezes.
+//   2. Suporte ao Retry Pattern: retorna STATUS_BUSY com CHANCE_BUSY% de probabilidade.
 //      Ref: https://learn.microsoft.com/en-us/azure/architecture/patterns/retry
 //
-// Por que STATUS_BUSY em vez de fechar o socket?
-//   O Retry Pattern pressupõe que a falha é TRANSITÓRIA — o serviço está
+// POR QUE STATUS_BUSY EM VEZ DE FECHAR O SOCKET?
+//   O Retry Pattern pressupõe que a falha é TRANSITORIA — o servico esta
 //   momentaneamente sobrecarregado, mas voltará a funcionar em breve.
-//   Se fechássemos o socket, o orquestrador teria que reconectar, pagando
-//   o custo do TCP handshake novamente. Mantendo o socket aberto,
+//   Se fechássemos o socket, o orquestrador teria que reconectar (pagar
+//   o custo do TCP handshake novamente). Mantendo o socket ABERTO,
 //   o orquestrador apenas reenvia a mesma struct pelo mesmo fd.
-//   Isso modela fielmente o cenário de "service temporarily unavailable"
+//   Isso modela fielmente o cenario de "service temporarily unavailable"
 //   encontrado em sistemas de pagamento e corretoras reais.
+//
+// PROTOCOLO ESPECIAL DESTA CONEXAO:
+//   1. Orquestrador conecta (1 connect TCP).
+//   2. Envia Order. Servico processa.
+//   3. Se BUSY: servico envia STATUS_BUSY e fica em read() esperando retry.
+//      Orquestrador faz usleep(), depois reenvia no mesmo fd.
+//   4. Se OK: servico envia STATUS_OK com recibo. Ambos fecham o socket.
+//   5. Se orquestrador desiste (apos MAX_TENTATIVAS): fecha o fd.
+//      Servico recebe n<=0 em read() e sai do loop.
 //
 // Grupo E — Yan, Raiden, Enzo Custodio — INE5645 UFSC 2026/1
 
@@ -27,103 +36,105 @@
 #include <signal.h>
 #include "protocolo.h"
 
-// Probabilidade de retornar STATUS_BUSY (falha transitória simulada).
-// 30 em 100 tentativas retornam busy — o orquestrador deve fazer retry.
-#define PROB_BUSY 30
+// === CONFIGURACOES (ajustaveis) ===
+#define LATENCIA_MIN_US   30000   // latencia minima: 30ms
+#define LATENCIA_MAX_US   120000  // latencia maxima: 120ms
+// CHANCE_BUSY: probabilidade de retornar falha transitória.
+// 30 em 100 tentativas retornam BUSY. O orquestrador deve retentar.
+// Para testar sem falhas, setar para 0. Para estresse, setar para 80+.
+#define CHANCE_BUSY       30      // % de chance de retornar STATUS_BUSY
 
 // proximo_recibo: gerador simples de IDs de recibo.
-// Em um sistema real, seria um UUID ou número gerado pelo sistema de pagamento.
-static int proximo_recibo = 1000;
+// Em um sistema real, seria um UUID ou numero do sistema de pagamento.
+// Nota: como usamos fork(), cada processo filho herda uma copia deste valor,
+// então recibos de processos diferentes podem colidir. Isso é aceitável
+// neste prototipo acadêmico — em producao usaríamos um gerador centralizado.
+int proximo_recibo = 1000;
 
-void reap(int s) { (void)s; while (waitpid(-1, NULL, WNOHANG) > 0); }
+void limpar_zumbis(int sig) { (void)sig; while (waitpid(-1, NULL, WNOHANG) > 0); }
 
-// atender: gerencia uma conexão de compra, incluindo retries.
-//
-// Protocolo especial desta função:
-//   - O socket é mantido aberto em um while(1).
-//   - Se o sorteio der BUSY, envia STATUS_BUSY e aguarda novo recv().
-//   - O orquestrador reenvia a mesma Order no mesmo fd (retry).
-//   - Se o sorteio der OK, enriquece a struct e envia STATUS_OK.
-//   - Se o orquestrador desistir (3 tentativas), ele fecha o fd.
-//     read() retorna 0 (EOF), e saímos do loop.
-void atender(int client_fd) {
-    Order order;
+// atender_cliente: gerencia uma conexao de compra, incluindo retries.
+// O while(1) mantem o socket aberto enquanto o orquestrador retentar.
+void atender_cliente(int cliente_fd) {
+    Order ordem;
 
+    // Loop de retry do lado do SERVIDOR:
+    // Fica recebendo re-envios do orquestrador enquanto retornar BUSY.
     while (1) {
-        // Aguarda a Order do orquestrador (bloqueante).
-        // Retorna 0 se o orquestrador fechou a conexão (desistiu do retry).
-        int n = read(client_fd, &order, sizeof(Order));
-        if (n <= 0) break;
+        // read() aguarda a Order do orquestrador (bloqueante).
+        // Retorna n<=0 se o orquestrador fechou a conexao (desistiu).
+        int n = read(cliente_fd, &ordem, sizeof(Order));
+        if (n <= 0) break; // cliente fechou conexao (desistiu do retry)
 
-        printf("[COMPRAS] order #%d — tentativa de compra: %s @ %.2f\n",
-               order.order_id, order.ativo1, order.preco1);
+        printf("[COMPRAS] #%d — tentativa compra: %s @ %.2f\n",
+               ordem.order_id, ordem.ativo1, ordem.preco1);
 
-        usleep(30000 + rand() % 90000); // simula latência de clearing/liquidação
+        // Simula latencia de processamento (clearing, liquidação, etc.)
+        usleep(LATENCIA_MIN_US + rand() % (LATENCIA_MAX_US - LATENCIA_MIN_US));
 
         // === RETRY PATTERN: simula falha transitória ===
-        // rand() % 100 gera [0, 99]. Se < PROB_BUSY (30), é "busy".
-        // Neste caso, respondemos STATUS_BUSY e voltamos ao topo do loop
-        // SEM fechar o socket — o orquestrador vai reenviar no mesmo fd.
-        if ((rand() % 100) < PROB_BUSY) {
-            order.status = STATUS_BUSY;
-            printf("[COMPRAS] order #%d — STATUS_BUSY (retry esperado)\n", order.order_id);
-            write(client_fd, &order, sizeof(Order)); // avisa o orquestrador
-            continue; // aguarda próxima tentativa no mesmo socket
+        // rand() % 100 gera [0, 99]. Se < CHANCE_BUSY, retorna BUSY.
+        // O socket NÃO é fechado — o orquestrador pode reenviar.
+        if ((rand() % 100) < CHANCE_BUSY) {
+            ordem.status = STATUS_BUSY;
+            printf("[COMPRAS] #%d — STATUS_BUSY\n", ordem.order_id);
+            write(cliente_fd, &ordem, sizeof(Order));
+            continue; // mantem conexao, aguarda retry
         }
 
         // === CONTENT ENRICHER: preenche dados da compra bem-sucedida ===
-        // id_recibo1 é usado pelo orquestrador para armazenar no campo correto.
-        // O orquestrador faz duas chamadas a este serviço:
-        //   1ª chamada → resultado vai para order.id_recibo1
-        //   2ª chamada → resultado vai para order.id_recibo2
-        order.id_recibo1 = proximo_recibo++;
-        clock_gettime(CLOCK_REALTIME, &order.ts_compra); // timestamp da execução real
-        order.status = STATUS_OK;
+        // id_recibo1: o orquestrador lê este campo e armazena no campo correto
+        // da Order principal (id_recibo1 ou id_recibo2, dependendo do ativo).
+        ordem.id_recibo1 = proximo_recibo++;
+        // clock_gettime captura o timestamp real da execucao da compra.
+        clock_gettime(CLOCK_REALTIME, &ordem.ts_compra);
+        ordem.status = STATUS_OK;
 
-        printf("[COMPRAS] order #%d — SUCESSO — recibo #%d\n",
-               order.order_id, order.id_recibo1);
+        printf("[COMPRAS] #%d — SUCESSO — recibo #%d\n",
+               ordem.order_id, ordem.id_recibo1);
 
-        write(client_fd, &order, sizeof(Order));
-        break; // compra concluída, encerra esta conexão
+        write(cliente_fd, &ordem, sizeof(Order));
+        break; // compra ok, encerra conexao
     }
 
-    close(client_fd);
+    close(cliente_fd);
 }
 
 int main() {
     // XOR com getpid() para sementes diferentes quando múltiplos filhos
-    // são criados no mesmo segundo (evita sequências rand() idênticas).
-    srand((unsigned)time(NULL) ^ (unsigned)getpid());
-    signal(SIGCHLD, reap);
+    // sao criados no mesmo segundo (evita sequências rand() idênticas).
+    srand(time(NULL) ^ getpid());
+    signal(SIGCHLD, limpar_zumbis);
 
-    int server_fd = socket(AF_INET, SOCK_STREAM, 0);
+    int servidor_fd = socket(AF_INET, SOCK_STREAM, 0);
     int opt = 1;
-    setsockopt(server_fd, SOL_SOCKET, SO_REUSEADDR, &opt, sizeof(opt));
+    setsockopt(servidor_fd, SOL_SOCKET, SO_REUSEADDR, &opt, sizeof(opt));
 
-    struct sockaddr_in addr;
-    addr.sin_family      = AF_INET;
-    addr.sin_addr.s_addr = htonl(INADDR_ANY);
-    addr.sin_port        = htons(PORT_COMPRAS);
-    bind(server_fd, (struct sockaddr *)&addr, sizeof(addr));
-    listen(server_fd, 10);
+    struct sockaddr_in endereco;
+    endereco.sin_family      = AF_INET;
+    endereco.sin_addr.s_addr = htonl(INADDR_ANY);
+    endereco.sin_port        = htons(PORTA_COMPRAS);
+    int tamanho = sizeof(endereco);
+    bind(servidor_fd, (struct sockaddr *)&endereco, tamanho);
+    listen(servidor_fd, 10);
 
-    printf("[COMPRAS] aguardando na porta %d...\n", PORT_COMPRAS);
+    printf("[COMPRAS] aguardando na porta %d...\n", PORTA_COMPRAS);
 
     while (1) {
-        struct sockaddr_in client_addr;
-        socklen_t len = sizeof(client_addr);
-        int client_fd = accept(server_fd, (struct sockaddr *)&client_addr, &len);
-        if (client_fd < 0) continue;
+        struct sockaddr_in end_cliente;
+        socklen_t tam = sizeof(end_cliente);
+        int cliente_fd = accept(servidor_fd, (struct sockaddr *)&end_cliente, &tam);
+        if (cliente_fd < 0) continue;
 
         // fork() para processar compras em paralelo:
         // cada ordem do batch pode estar comprando ao mesmo tempo.
         pid_t pid = fork();
         if (pid == 0) {
-            close(server_fd);
-            atender(client_fd);
+            close(servidor_fd);
+            atender_cliente(cliente_fd);
             exit(0);
         }
-        close(client_fd);
+        close(cliente_fd);
     }
     return 0;
 }

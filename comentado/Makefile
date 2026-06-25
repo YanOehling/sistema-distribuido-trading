@@ -1,6 +1,4 @@
-# Makefile — comentado
-# Grupo E — Yan, Raiden, Enzo Custodio — INE5645 UFSC 2026/1
-
+# Makefile — Grupo E — INE5645 UFSC 2026/1
 CC = gcc
 CFLAGS = -Wall -g
 
