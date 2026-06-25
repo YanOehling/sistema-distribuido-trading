@@ -10,8 +10,8 @@
 #include "protocolo.h"
 
 // === CONFIGURACOES (ajustaveis) ===
-#define LATENCIA_MIN_US  30000 // latencia minima: 30ms
-#define LATENCIA_MAX_US  120000 // latencia maxima: 120ms
+#define LATENCIA_MIN_US  800000 // latencia minima: 0.8s
+#define LATENCIA_MAX_US  1500000 // latencia maxima: 1.5s
 
 int proximo_recibo = 1000;
 pthread_mutex_t mutex_recibo;
@@ -66,7 +66,7 @@ int main() {
 
     while (1) {
         struct sockaddr_in end_cliente;
-        int tam = sizeof(end_cliente);
+        socklen_t tam = sizeof(end_cliente);
         int cliente_fd = accept(servidor_fd, (struct sockaddr *)&end_cliente, &tam);
         if (cliente_fd < 0) continue;
 

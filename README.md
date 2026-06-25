@@ -1,10 +1,10 @@
-# Sistema de Trading Distribuido — INE5645 UFSC 2026/1
+# Sistema de Trading Distribuido — INE5645 UFSC 2026.1
 
-**Grupo E:** Yan · Raiden · Enzo Custodio
+**Grupo E:** Yan Oehling, Raiden Igarashi, Enzo Custodio
 
 ## Estrutura
 
-```
+```text
 ├── cru/                  ← codigo limpo para apresentacao (comentarios minimos)
 │   ├── protocolo.h       ← struct Order compartilhada + defines
 │   ├── cotacao.c         ← servico de cotacao (porta 8001)
@@ -17,20 +17,19 @@
     └── Makefile
 ```
 
-Os codigos nas pastas `cru/` e `comentado/` sao **identicos** — apenas os comentarios diferem.
+Os codigos nas pastas `cru/` e `comentado/` sao **identicos** byte a byte em suas lógicas de execução.
 
 ## Padroes Implementados
 
 | Padrao | Onde | Referencia |
 |---|---|---|
-| Process Manager (Hub-and-Spoke) | `operacao.c` | [EIP](https://www.enterpriseintegrationpatterns.com/patterns/messaging/ProcessManager.html) |
+| Process Manager (Hub-and-Spoke) | `operacao.c` | [EIP Process Manager](https://www.enterpriseintegrationpatterns.com/patterns/messaging/ProcessManager.html) |
 | Splitter-Aggregator (Scatter-Gather) | `operacao.c` → 2 threads paralelas → `cotacao.c` | [EIP Splitter](https://www.enterpriseintegrationpatterns.com/patterns/messaging/Sequencer.html) / [Aggregator](https://www.enterpriseintegrationpatterns.com/patterns/messaging/Aggregator.html) |
-| Retry Pattern | `operacao.c` → `compras.c` (ate 3 tentativas) | [MS Cloud Patterns](https://learn.microsoft.com/en-us/azure/architecture/patterns/retry) |
-| Content Enricher | `cotacao.c`, `risco.c`, `compras.c` | [EIP](https://www.enterpriseintegrationpatterns.com/patterns/messaging/DataEnricher.html) |
+| Content Enricher | `cotacao.c`, `risco.c`, `compras.c` | [EIP Content Enricher](https://www.enterpriseintegrationpatterns.com/patterns/messaging/DataEnricher.html) |
 
 ## Fluxo (Process Manager Hub-and-Spoke)
 
-```
+```text
 Usuario (trigger) → [operacao.c] ← Hub central
                          │
        ┌─────────────────┼──────────────────┐
@@ -39,9 +38,11 @@ Usuario (trigger) → [operacao.c] ← Hub central
     (spoke)           (spoke)            (spoke)
 ```
 
-Os spokes NAO se comunicam entre si. Tudo passa pelo hub.
+Os spokes NAO se comunicam entre si. Tudo passa pelo hub (Process Manager). A concorrência para múltiplos clientes é tratada via `Pthreads` nativas em C (`pthread_create`). Funções menores foram inseridas inline para uma leitura acadêmica sequencial mais simples e próxima dos laboratórios da disciplina.
 
 ## Compilacao e Execucao
+
+Para rodar os serviços, utilize um ambiente Linux (ou WSL), pois são utilizados Sockets Berkeley nativos da API POSIX.
 
 ```bash
 cd cru/   # ou cd comentado/
@@ -62,13 +63,12 @@ make
 
 ## Configuracoes
 
+As principais configurações simuladas do protótipo podem ser alteradas no topo dos arquivos correspondentes (`#define`).
+
 | Constante | Arquivo | Padrao |
 |---|---|---|
-| `TAMANHO_BATCH` | `protocolo.h` | 4 |
-| `MAX_TENTATIVAS` | `operacao.c` | 3 |
-| `INTERVALO_RETRY_US` | `operacao.c` | 200ms |
-| `TIMEOUT_SCATTER_MS` | `operacao.c` | 2000ms |
-| `CHANCE_BUSY` | `compras.c` | 30% |
-| `SCORE_MINIMO` | `risco.c` | 40 |
-| `TTL_MIN_MS / TTL_MAX_MS` | `cotacao.c` | 250-600ms |
-| `LATENCIA_*_US` | todos os .c | varia |
+| `TAMANHO_BATCH` | `protocolo.h` | 4 ordens simultâneas |
+| `TIMEOUT_SCATTER_MS` | `operacao.c` | 2000ms (timeout das threads de cotação) |
+| `SCORE_MINIMO` | `risco.c` | 40 (probabilidade de passar) |
+| `TTL_MIN_MS / TTL_MAX_MS` | `cotacao.c` | 250-600ms (validade do preço) |
+| `LATENCIA_MIN_US / LATENCIA_MAX_US` | todos os .c | Varia (simula o delay de rede e processamento) |

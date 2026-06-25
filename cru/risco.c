@@ -10,8 +10,8 @@
 #include "protocolo.h"
 
 // === CONFIGURACOES (ajustaveis) ===
-#define LATENCIA_MIN_US  50000 // latencia minima: 50ms
-#define LATENCIA_MAX_US  200000 // latencia maxima: 200ms
+#define LATENCIA_MIN_US  800000 // latencia minima: 0.8s
+#define LATENCIA_MAX_US  1500000 // latencia maxima: 1.5s
 #define SCORE_MINIMO  40 // score >= 40 = aprovado
 
 // === ATENDER CLIENTE ===
@@ -58,7 +58,7 @@ int main() {
 
     while (1) {
         struct sockaddr_in end_cliente;
-        int tam = sizeof(end_cliente);
+        socklen_t tam = sizeof(end_cliente);
         int cliente_fd = accept(servidor_fd, (struct sockaddr *)&end_cliente, &tam);
         if (cliente_fd < 0) continue;
 

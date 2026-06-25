@@ -11,10 +11,10 @@
 #include "protocolo.h"
 
 // === CONFIGURACOES (ajustaveis) ===
-#define LATENCIA_MIN_US  10000 // latencia minima: 10ms
-#define LATENCIA_MAX_US  50000 // latencia maxima: 50ms
-#define TTL_MIN_MS  250 // ttl minimo da cotacao
-#define TTL_MAX_MS  600 // ttl maximo da cotacao
+#define LATENCIA_MIN_US  800000 // latencia minima: 0.8s
+#define LATENCIA_MAX_US  1500000 // latencia maxima: 1.5s
+#define TTL_MIN_MS  5000 // ttl minimo da cotacao (5s)
+#define TTL_MAX_MS  8000 // ttl maximo da cotacao (8s)
 
 typedef struct { char nome[16]; double base; double variacao; } Ativo;
 Ativo tabela_precos[] = {
@@ -24,17 +24,6 @@ Ativo tabela_precos[] = {
     { "BNB/USDT", 310.0, 30.0 },
 };
 int total_ativos = sizeof(tabela_precos) / sizeof(tabela_precos[0]);
-
-double buscar_preco(char *nome) {
-    for (int i = 0; i < total_ativos; i++) {
-        if (strcmp(tabela_precos[i].nome, nome) == 0) {
-            double v = ((double)rand() / RAND_MAX) * tabela_precos[i].variacao;
-            if (rand() % 2) v = -v;
-            return tabela_precos[i].base + v;
-        }
-    }
-    return 0.0;
-}
 
 // === ATENDER CLIENTE ===
 void *atender_cliente(void *arg) {
@@ -46,7 +35,16 @@ void *atender_cliente(void *arg) {
     if (n > 0) {
         usleep(LATENCIA_MIN_US + rand() % (LATENCIA_MAX_US - LATENCIA_MIN_US));
 
-        ordem.preco1 = buscar_preco(ordem.ativo1);
+        ordem.preco1 = 0.0;
+        for (int i = 0; i < total_ativos; i++) {
+            if (strcmp(tabela_precos[i].nome, ordem.ativo1) == 0) {
+                double v = ((double)rand() / RAND_MAX) * tabela_precos[i].variacao;
+                if (rand() % 2) v = -v;
+                ordem.preco1 = tabela_precos[i].base + v;
+                break;
+            }
+        }
+        
         ordem.ttl_ms = TTL_MIN_MS + rand() % (TTL_MAX_MS - TTL_MIN_MS);
         clock_gettime(CLOCK_REALTIME, &ordem.ts_cotacao);
         ordem.status = STATUS_OK;
@@ -80,7 +78,7 @@ int main() {
 
     while (1) {
         struct sockaddr_in end_cliente;
-        int tam = sizeof(end_cliente);
+        socklen_t tam = sizeof(end_cliente);
         int cliente_fd = accept(servidor_fd, (struct sockaddr *)&end_cliente, &tam);
         if (cliente_fd < 0) continue;
 

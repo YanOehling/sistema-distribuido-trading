@@ -13,18 +13,11 @@
 #include "protocolo.h"
 
 // === CONFIGURACOES (ajustaveis) ===
-#define TIMEOUT_SCATTER_MS  2000 // timeout do Aggregator: 2s
+#define TIMEOUT_SCATTER_MS  3000 // timeout do Aggregator: 3s
 
 pthread_mutex_t mutex_log;
 pthread_mutex_t mutex_id;
 int proximo_id = 1;
-
-int gerar_id() {
-    pthread_mutex_lock(&mutex_id);
-    int id = proximo_id++;
-    pthread_mutex_unlock(&mutex_id);
-    return id;
-}
 
 int conectar(int porta) {
     int fd = socket(AF_INET, SOCK_STREAM, 0);
@@ -40,12 +33,6 @@ int conectar(int porta) {
         return -1;
     }
     return fd;
-}
-
-int trocar(int fd, Order *ordem) {
-    write(fd, ordem, sizeof(Order));
-    int n = read(fd, ordem, sizeof(Order));
-    return (n == (int)sizeof(Order)) ? 0 : -1;
 }
 
 long ms_decorridos(struct timeval *inicio) {
@@ -153,7 +140,9 @@ StatusOp comprar_ativo(Order *ordem, char *nome_ativo, double preco, int *recibo
 
     printf("[OPERACAO] #%d — compra %s @ %.2f\n", ordem->order_id, nome_ativo, preco);
 
-    if (trocar(fd, &requisicao) < 0) {
+    write(fd, &requisicao, sizeof(Order));
+    int n = read(fd, &requisicao, sizeof(Order));
+    if (n != sizeof(Order)) {
         close(fd);
         return STATUS_FALHA;
     }
@@ -221,13 +210,21 @@ void *processar_ordem(void *arg) {
 
     printf("[OPERACAO] #%d — enviando ao risco\n", id);
     int fd_risco = conectar(PORTA_RISCO);
-    if (fd_risco < 0 || trocar(fd_risco, &ordem) < 0) {
-        if (fd_risco >= 0) close(fd_risco);
+    if (fd_risco < 0) {
         ordem.status = STATUS_FALHA;
         imprimir_log(&ordem);
         return 0;
     }
+    
+    write(fd_risco, &ordem, sizeof(Order));
+    int n = read(fd_risco, &ordem, sizeof(Order));
     close(fd_risco);
+
+    if (n != sizeof(Order)) {
+        ordem.status = STATUS_FALHA;
+        imprimir_log(&ordem);
+        return 0;
+    }
 
     if (!ordem.risco_aprovado) {
         printf("[OPERACAO] #%d — reprovada pelo risco (score=%d)\n", id, ordem.score_risco);
@@ -282,9 +279,7 @@ int main() {
     pthread_mutex_init(&mutex_id, NULL);
 
     printf("=== Sistema de Trading Distribuido ===\n");
-    printf("Grupo E — Yan, Raiden, Enzo Custodio\n");
-    printf("Batch de %d ordens prontas para execucao.\n\n", TAMANHO_BATCH);
-
+    printf("%d ordens prontas para execucao.\n\n", TAMANHO_BATCH);
     printf("Pressione ENTER para disparar o batch...\n");
     getchar();
 
@@ -292,12 +287,14 @@ int main() {
 
     int i;
     pthread_t threads[TAMANHO_BATCH];
-    int ids[TAMANHO_BATCH];
 
     for (i = 0; i < TAMANHO_BATCH; i++) {
         int *id = malloc(sizeof(int));
-        *id = gerar_id();
-        ids[i] = *id;
+        pthread_mutex_lock(&mutex_id);
+        *id = proximo_id++;
+        pthread_mutex_unlock(&mutex_id);
+        
+        
         pthread_create(&threads[i], NULL, processar_ordem, id);
     }
 

@@ -8,6 +8,7 @@
 #define PORTA_COTACAO  8001
 #define PORTA_RISCO  8002
 #define PORTA_COMPRAS  8003
+
 #define TAMANHO_BATCH  4
 #define NOME_ATIVO1  "ETH/USDT"
 #define NOME_ATIVO2  "USD/BRL"
