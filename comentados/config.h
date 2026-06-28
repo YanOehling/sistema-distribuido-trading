@@ -12,29 +12,32 @@
 
 // 1. Servicos (Portas e IP)
 #define IP_SERVIDOR                     "127.0.0.1"
-#define PORTA_COTACAO                   8001
-#define PORTA_RISCO                     8002
-#define PORTA_COMPRAS                   8003
+#define PORTA_SPLITTER_AGGREGATOR       8001
+#define PORTA_COTACAO                   8002
+#define PORTA_RISCO                     8003
+#define PORTA_COMPRAS                   8004
 
 // 2. Orquestrador (Operacao)
-#define OPERACAO_TIMEOUT_AGGREGATOR_MS  3000
+#define TIMEOUT_SISTEMA_MS              2000
 
 // 3. Servico de Cotacao
-#define COTACAO_LATENCIA_MIN_MS         800
-#define COTACAO_LATENCIA_MAX_MS         1500
-#define COTACAO_TTL_MIN_MS              5000
-#define COTACAO_TTL_MAX_MS              8000
+#define COTACAO_MAX_TENTATIVAS          3
+#define COTACAO_BACKOFF_BASE_MS         200
+#define COTACAO_LATENCIA_MIN_MS         100
+#define COTACAO_LATENCIA_MAX_MS         300
+#define COTACAO_TTL_MIN_MS              3000
+#define COTACAO_TTL_MAX_MS              5000
 #define COTACAO_TAXA_SUCESSO            80 // % de sucesso (80% sucesso, 20% falha)
 
 // 4. Servico de Risco
-#define RISCO_LATENCIA_MIN_MS           500
-#define RISCO_LATENCIA_MAX_MS           1200
+#define RISCO_LATENCIA_MIN_MS           100
+#define RISCO_LATENCIA_MAX_MS           300
 #define RISCO_TAXA_SUCESSO              85 // % de sucesso (85% sucesso, 15% falha)
-#define RISCO_SCORE_MINIMO               60 // %
+#define RISCO_SCORE_MINIMO              30 // de 100
 
 // 5. Servico de Compras
-#define COMPRAS_LATENCIA_MIN_MS         800
-#define COMPRAS_LATENCIA_MAX_MS         1500
+#define COMPRAS_LATENCIA_MIN_MS         100
+#define COMPRAS_LATENCIA_MAX_MS         300
 #define COMPRAS_TAXA_SUCESSO            80 // % de sucesso (80% sucesso, 20% falha)
 
 typedef enum {

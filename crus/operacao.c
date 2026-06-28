@@ -26,6 +26,7 @@ pthread_mutex_t mutex_log;
 pthread_mutex_t mutex_id;
 int proximo_id = 1;
 
+// === CONECTAR ===
 int conectar(int porta) {
     int file_descriptor = socket(AF_INET, SOCK_STREAM, 0);
     struct sockaddr_in endereco;
@@ -33,15 +34,26 @@ int conectar(int porta) {
     endereco.sin_addr.s_addr = inet_addr(IP_SERVIDOR);
     endereco.sin_port = htons(porta);
     int tamanho_endereco = sizeof(endereco);
-    int resultado = connect(file_descriptor, (struct sockaddr *)&endereco, tam);
+
+    struct timeval timeout;
+    int timeout_ms = TIMEOUT_SISTEMA_MS;
+    if (porta == PORTA_SPLITTER_AGGREGATOR) {
+        timeout_ms = COTACAO_MAX_TENTATIVAS * TIMEOUT_SISTEMA_MS;
+    }
+    timeout.tv_sec = timeout_ms / 1000;
+    timeout.tv_usec = (timeout_ms % 1000) * 1000;
+    setsockopt(file_descriptor, SOL_SOCKET, SO_RCVTIMEO, &timeout, sizeof(timeout));
+
+    int resultado = connect(file_descriptor, (struct sockaddr *)&endereco, tamanho_endereco);
     if (resultado == -1) {
         perror("ORDEM connect");
         close(file_descriptor);
         return -1;
     }
-    return fd;
+    return file_descriptor;
 }
 
+// === MS DECORRIDOS ===
 long ms_decorridos(struct timeval *inicio) {
     struct timeval agora;
     gettimeofday(&agora, NULL);
@@ -49,6 +61,7 @@ long ms_decorridos(struct timeval *inicio) {
          + (agora.tv_usec - inicio->tv_usec) / 1000L;
 }
 
+// === TTL VALIDO ===
 int ttl_valido(OrdemCompra *ordem, struct timeval *relogio_ttl) {
     long tempo = ms_decorridos(relogio_ttl);
     if (tempo >= ordem->ttl_ms) {
@@ -59,90 +72,25 @@ int ttl_valido(OrdemCompra *ordem, struct timeval *relogio_ttl) {
     return 1;
 }
 
-typedef struct {
-    OrdemCompra requisicao;
-    OrdemCompra resposta;
-    int sucesso;
-} ArgSplitter;
+// === COTAR (via Splitter-Aggregator separado) ===
+int cotar(OrdemCompra *ordem) {
+    int file_descriptor = conectar(PORTA_SPLITTER_AGGREGATOR);
+    if (file_descriptor < 0) return -1;
 
-
-// === THREAD SPLITTER ===
-void *thread_splitter(void *arg) {
-    ArgSplitter *dados = (ArgSplitter *)arg;
-    dados->sucesso = 0;
-
-    int file_descriptor = socket(AF_INET, SOCK_STREAM, 0);
-    struct sockaddr_in endereco;
-    endereco.sin_family = AF_INET;
-    endereco.sin_addr.s_addr = inet_addr(IP_SERVIDOR);
-    endereco.sin_port = htons(PORTA_COTACAO);
-    int tamanho_endereco = sizeof(endereco);
-
-    if (connect(file_descriptor, (struct sockaddr *)&endereco, tam) == -1) {
-        close(file_descriptor);
-        return NULL;
-    }
-
-    struct timeval timeout;
-    timeout.tv_sec = OPERACAO_TIMEOUT_AGGREGATOR_MS / 1000;
-    timeout.tv_usec = (OPERACAO_TIMEOUT_AGGREGATOR_MS % 1000) * 1000;
-    setsockopt(file_descriptor, SOL_SOCKET, SO_RCVTIMEO, &timeout, sizeof(timeout));
-
-    dados->resposta = dados->requisicao;
-    write(file_descriptor, &dados->resposta, sizeof(OrdemCompra));
-    int bytes_lidos = read(file_descriptor, &dados->resposta, sizeof(OrdemCompra));
-    if (bytes_lidos == (int)sizeof(OrdemCompra) && dados->resposta.status == STATUS_OK) {
-        dados->sucesso = 1;
-    }
-
+    write(file_descriptor, ordem, sizeof(OrdemCompra));
+    int bytes_lidos = read(file_descriptor, ordem, sizeof(OrdemCompra));
     close(file_descriptor);
-    return NULL;
-}
 
-
-// === SPLITTER AGGREGATOR ===
-int splitter_aggregator(OrdemCompra *ordem) {
-    pthread_t t1, t2;
-    ArgSplitter arg1, arg2;
-
-    arg1.requisicao = *ordem;
-
-    arg2.requisicao = *ordem;
-    strncpy(arg2.requisicao.ativo1, ordem->ativo2, sizeof(arg2.requisicao.ativo1) - 1);
-
-    printf("ORDEM #%d — splitter: cotando %s e %s em paralelo\n",
-           ordem->id_ordem, ordem->ativo1, ordem->ativo2);
-
-    pthread_create(&t1, NULL, thread_splitter, &arg1);
-    pthread_create(&t2, NULL, thread_splitter, &arg2);
-
-    pthread_join(t1, NULL);
-    pthread_join(t2, NULL);
-
-    if (!arg1.sucesso || !arg2.sucesso) {
-        printf("ORDEM #%d — aggregator falhou (timeout ou falha na cotacao)\n", ordem->id_ordem);
+    if (bytes_lidos != (int)sizeof(OrdemCompra) || ordem->status != STATUS_OK) {
         return -1;
     }
-
-    printf("ORDEM #%d — aggregator: ambas cotacoes recebidas\n", ordem->id_ordem);
-
-    ordem->preco1 = arg1.resposta.preco1;
-    ordem->preco2 = arg2.resposta.preco1;
-    if (arg1.resposta.ttl_ms < arg2.resposta.ttl_ms)
-        ordem->ttl_ms = arg1.resposta.ttl_ms;
-    else
-        ordem->ttl_ms = arg2.resposta.ttl_ms;
-    ordem->timestamp_cotacao = arg1.resposta.timestamp_cotacao;
-    ordem->status = STATUS_OK;
-
     return 0;
 }
-
 
 // === COMPRAR ATIVO ===
 StatusOperacao comprar_ativo(OrdemCompra *ordem, char *nome_ativo, double preco, int *recibo_saida) {
     int file_descriptor = conectar(PORTA_COMPRAS);
-    if (fd < 0) return STATUS_FALHA;
+    if (file_descriptor < 0) return STATUS_FALHA;
 
     OrdemCompra requisicao = *ordem;
     strncpy(requisicao.ativo1, nome_ativo, sizeof(requisicao.ativo1) - 1);
@@ -221,8 +169,8 @@ void *processar_ordem(void *arg) {
 
     printf("ORDEM #%d — iniciada (%s e %s)\n", id, ordem.ativo1, ordem.ativo2);
 
-    int res_splitter = splitter_aggregator(&ordem);
-    if (res_splitter < 0) {
+    int res_cotacao = cotar(&ordem);
+    if (res_cotacao < 0) {
         ordem.status = STATUS_FALHA;
         printar_log(&ordem);
         return NULL;

@@ -1,0 +1,152 @@
+// Grupo E — Yan Oehling, Raiden Igarashi, Enzo Custodio - INE5645 2026.1
+
+#include <stdio.h>
+#include <stdlib.h>
+#include <string.h>
+#include <unistd.h>
+#include <time.h>
+#include <pthread.h>
+#include <sys/socket.h>
+#include <netinet/in.h>
+#include <arpa/inet.h>
+#include <sys/time.h>
+#include "config.h"
+
+// === STRUCT INTERNA DO SPLITTER ===
+typedef struct {
+    OrdemCompra requisicao;
+    OrdemCompra resposta;
+    int sucesso;
+} ArgSplitter;
+
+// === THREAD SPLITTER ===
+void *cotar(void *arg) {
+    ArgSplitter *dados = (ArgSplitter *)arg;
+    dados->sucesso = 0;
+
+    int file_descriptor = socket(AF_INET, SOCK_STREAM, 0);
+    struct sockaddr_in endereco;
+    endereco.sin_family = AF_INET;
+    endereco.sin_addr.s_addr = inet_addr(IP_SERVIDOR);
+    endereco.sin_port = htons(PORTA_COTACAO);
+    int tamanho_endereco = sizeof(endereco);
+
+    struct timeval timeout;
+    timeout.tv_sec = TIMEOUT_SISTEMA_MS / 1000;
+    timeout.tv_usec = (TIMEOUT_SISTEMA_MS % 1000) * 1000;
+    setsockopt(file_descriptor, SOL_SOCKET, SO_RCVTIMEO, &timeout, sizeof(timeout));
+
+    if (connect(file_descriptor, (struct sockaddr *)&endereco, tamanho_endereco) == -1) {
+        close(file_descriptor);
+        return NULL;
+    }
+
+    dados->resposta = dados->requisicao;
+    write(file_descriptor, &dados->resposta, sizeof(OrdemCompra));
+    int bytes_lidos = read(file_descriptor, &dados->resposta, sizeof(OrdemCompra));
+    if (bytes_lidos == (int)sizeof(OrdemCompra) && dados->resposta.status == STATUS_OK) {
+        dados->sucesso = 1;
+    }
+
+    close(file_descriptor);
+    return NULL;
+}
+
+// === ATENDER CLIENTE (SPLITTER/AGGREGATOR) ===
+void *atender_cliente(void *arg) {
+    int socket_cliente = *((int *)arg);
+    free(arg);
+
+    OrdemCompra ordem;
+    int bytes_lidos = read(socket_cliente, &ordem, sizeof(OrdemCompra));
+    if (bytes_lidos <= 0) {
+        close(socket_cliente);
+        return NULL;
+    }
+
+    int tentativa;
+    for (tentativa = 1; tentativa <= COTACAO_MAX_TENTATIVAS; tentativa++) {
+        pthread_t t1, t2;
+        ArgSplitter arg1, arg2;
+
+        arg1.requisicao = ordem;
+
+        arg2.requisicao = ordem;
+        strncpy(arg2.requisicao.ativo1, ordem.ativo2, sizeof(arg2.requisicao.ativo1) - 1);
+
+        if (tentativa == 1) {
+            printf("ORDEM #%d — splitter: cotando %s e %s em paralelo\n",
+                   ordem.id_ordem, ordem.ativo1, ordem.ativo2);
+        }
+
+        pthread_create(&t1, NULL, cotar, &arg1);
+        pthread_create(&t2, NULL, cotar, &arg2);
+
+        pthread_join(t1, NULL);
+        pthread_join(t2, NULL);
+
+        if (arg1.sucesso && arg2.sucesso) {
+            printf("ORDEM #%d — aggregator: ambas cotacoes recebidas\n", ordem.id_ordem);
+            ordem.preco1 = arg1.resposta.preco1;
+            ordem.preco2 = arg2.resposta.preco1;
+            if (arg1.resposta.ttl_ms < arg2.resposta.ttl_ms)
+                ordem.ttl_ms = arg1.resposta.ttl_ms;
+            else
+                ordem.ttl_ms = arg2.resposta.ttl_ms;
+            ordem.timestamp_cotacao = arg1.resposta.timestamp_cotacao;
+            ordem.status = STATUS_OK;
+            write(socket_cliente, &ordem, sizeof(OrdemCompra));
+            close(socket_cliente);
+            return NULL;
+        }
+
+        if (tentativa < COTACAO_MAX_TENTATIVAS) {
+            int backoff = COTACAO_BACKOFF_BASE_MS * (1 << (tentativa - 1));
+            printf("ORDEM #%d — aggregator falhou (timeout). Tentativa %d/%d. Retrying em %dms (backoff exponencial)...\n",
+                   ordem.id_ordem, tentativa, COTACAO_MAX_TENTATIVAS, backoff);
+            usleep(backoff * 1000);
+        }
+    }
+
+    printf("ORDEM #%d — aggregator falhou definitivamente apos %d tentativas\n",
+           ordem.id_ordem, COTACAO_MAX_TENTATIVAS);
+    ordem.status = STATUS_FALHA;
+    write(socket_cliente, &ordem, sizeof(OrdemCompra));
+    close(socket_cliente);
+    return NULL;
+}
+
+// === MAIN ===
+int main() {
+    srand(time(NULL));
+
+    int socket_servidor = socket(AF_INET, SOCK_STREAM, 0);
+    int opcao_reuso = 1;
+    setsockopt(socket_servidor, SOL_SOCKET, SO_REUSEADDR, &opcao_reuso, sizeof(opcao_reuso));
+
+    struct sockaddr_in endereco;
+    endereco.sin_family = AF_INET;
+    endereco.sin_addr.s_addr = htonl(INADDR_ANY);
+    endereco.sin_port = htons(PORTA_SPLITTER_AGGREGATOR);
+    int tamanho = sizeof(endereco);
+    bind(socket_servidor, (struct sockaddr *)&endereco, tamanho);
+    listen(socket_servidor, 10);
+
+    printf("Splitter-Aggregator aguardando na porta %d...\n", PORTA_SPLITTER_AGGREGATOR);
+
+    while (1) {
+        struct sockaddr_in endereco_cliente;
+        socklen_t tamanho_endereco = sizeof(endereco_cliente);
+        int socket_cliente = accept(socket_servidor, (struct sockaddr *)&endereco_cliente, &tamanho_endereco);
+        if (socket_cliente < 0) continue;
+
+        int *ponteiro_socket = malloc(sizeof(int));
+        *ponteiro_socket = socket_cliente;
+
+        pthread_t thread;
+        pthread_create(&thread, NULL, atender_cliente, ponteiro_socket);
+        pthread_detach(thread);
+    }
+
+    return 0;
+}

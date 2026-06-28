@@ -3,21 +3,24 @@ CC = gcc
 CFLAGS = -Wall -g
 OUTDIR = compilados
 
-all: $(OUTDIR) $(OUTDIR)/cotacao $(OUTDIR)/risco $(OUTDIR)/compras $(OUTDIR)/operacao
+all: $(OUTDIR) $(OUTDIR)/cotacao $(OUTDIR)/risco $(OUTDIR)/compras $(OUTDIR)/splitter_aggregator $(OUTDIR)/operacao
 
 $(OUTDIR):
 	mkdir -p $(OUTDIR)
 
-$(OUTDIR)/cotacao: cotacao.c protocolo.h
+$(OUTDIR)/cotacao: cotacao.c config.h
 	$(CC) $(CFLAGS) -lpthread -o $@ $<
 
-$(OUTDIR)/risco: risco.c protocolo.h
+$(OUTDIR)/risco: risco.c config.h
 	$(CC) $(CFLAGS) -lpthread -o $@ $<
 
-$(OUTDIR)/compras: compras.c protocolo.h
+$(OUTDIR)/compras: compras.c config.h
 	$(CC) $(CFLAGS) -lpthread -o $@ $<
 
-$(OUTDIR)/operacao: operacao.c protocolo.h
+$(OUTDIR)/splitter_aggregator: splitter_aggregator.c config.h
+	$(CC) $(CFLAGS) -lpthread -o $@ $<
+
+$(OUTDIR)/operacao: operacao.c config.h
 	$(CC) $(CFLAGS) -lpthread -o $@ $<
 
 clean:
