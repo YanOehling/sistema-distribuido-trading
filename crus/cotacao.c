@@ -32,38 +32,38 @@ void *atender_cliente(void *arg) {
     int socket_cliente = *((int *)arg);
     free(arg);
 
-    OrdemCompra ordem;
-    int bytes_lidos = read(socket_cliente, &ordem, sizeof(OrdemCompra));
+    MensagemCotacao msg;
+    int bytes_lidos = read(socket_cliente, &msg, sizeof(MensagemCotacao));
     if (bytes_lidos > 0) {
         usleep((COTACAO_LATENCIA_MIN_MS + rand() % (COTACAO_LATENCIA_MAX_MS - COTACAO_LATENCIA_MIN_MS)) * 1000);
 
         if (rand() % 100 >= COTACAO_TAXA_SUCESSO) {
-            ordem.status = STATUS_FALHA;
-            printf("ORDEM #%d — cotacao FALHOU em %s\n", ordem.id_ordem, ordem.ativo1);
-            write(socket_cliente, &ordem, sizeof(OrdemCompra));
+            msg.status = STATUS_FALHA;
+            printf("ORDEM #%d — cotacao FALHOU em %s\n", msg.id_correlacao, msg.ativo);
+            write(socket_cliente, &msg, sizeof(MensagemCotacao));
             close(socket_cliente);
             return NULL;
         }
 
-        ordem.preco1 = 0.0;
+        msg.preco = 0.0;
         for (int i = 0; i < total_ativos; i++) {
-            if (strcmp(tabela_precos[i].nome, ordem.ativo1) == 0) {
+            if (strcmp(tabela_precos[i].nome, msg.ativo) == 0) {
                 double variacao = tabela_precos[i].base * 0.01;
                 if (rand() % 2 == 0) variacao = -variacao;
                 
-                ordem.preco1 = tabela_precos[i].base + variacao;
+                msg.preco = tabela_precos[i].base + variacao;
                 break;
             }
         }
 
-        ordem.ttl_ms = COTACAO_TTL_MIN_MS + rand() % (COTACAO_TTL_MAX_MS - COTACAO_TTL_MIN_MS);
-        clock_gettime(CLOCK_REALTIME, &ordem.timestamp_cotacao);
-        ordem.status = STATUS_OK;
+        msg.ttl_ms = COTACAO_TTL_MIN_MS + rand() % (COTACAO_TTL_MAX_MS - COTACAO_TTL_MIN_MS);
+        clock_gettime(CLOCK_REALTIME, &msg.timestamp);
+        msg.status = STATUS_OK;
 
         printf("ORDEM #%d — cotacao %s = %.2f (TTL: %dms)\n",
-               ordem.id_ordem, ordem.ativo1, ordem.preco1, ordem.ttl_ms);
+               msg.id_correlacao, msg.ativo, msg.preco, msg.ttl_ms);
 
-        write(socket_cliente, &ordem, sizeof(OrdemCompra));
+        write(socket_cliente, &msg, sizeof(MensagemCotacao));
     }
     close(socket_cliente);
     return NULL;
@@ -85,7 +85,7 @@ int main() {
     bind(socket_servidor, (struct sockaddr *)&endereco, tamanho);
     listen(socket_servidor, 10);
 
-    printf("Cotacao aguardando na porta %d... (sucesso: %d%%)\n", PORTA_COTACAO, COTACAO_TAXA_SUCESSO);
+    printf("Servico de Cotacao aguardando conexoes na porta %d...\n", PORTA_COTACAO);
 
     while (1) {
         struct sockaddr_in endereco_cliente;
@@ -101,6 +101,5 @@ int main() {
         pthread_detach(thread);
     }
 
-    close(socket_servidor);
     return 0;
 }

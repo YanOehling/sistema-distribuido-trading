@@ -45,6 +45,17 @@ typedef enum {
 } StatusOperacao;
 
 
+
+// Mensagem isolada para envio ao serviço de cotacao (Padrão Splitter)
+typedef struct {
+    int id_correlacao;
+    char ativo[16];
+    double preco;
+    int ttl_ms;
+    struct timespec timestamp;
+    int status;
+} MensagemCotacao;
+
 typedef struct {
     int id_ordem;
     char ativo1[16];

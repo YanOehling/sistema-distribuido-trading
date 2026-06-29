@@ -77,6 +77,12 @@ int cotar(OrdemCompra *ordem) {
     int file_descriptor = conectar(PORTA_SPLITTER_AGGREGATOR);
     if (file_descriptor < 0) return -1;
 
+    struct timeval timeout;
+    int timeout_ms = COTACAO_MAX_TENTATIVAS * TIMEOUT_SISTEMA_MS + 1000;
+    timeout.tv_sec = timeout_ms / 1000;
+    timeout.tv_usec = (timeout_ms % 1000) * 1000;
+    setsockopt(file_descriptor, SOL_SOCKET, SO_RCVTIMEO, &timeout, sizeof(timeout));
+
     write(file_descriptor, ordem, sizeof(OrdemCompra));
     int bytes_lidos = read(file_descriptor, ordem, sizeof(OrdemCompra));
     close(file_descriptor);

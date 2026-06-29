@@ -48,6 +48,17 @@ typedef enum {
 
 // Esta e a estrutura principal — a "mensagem" que trafega pelo sistema.
 // Padrao Content Enricher: nasce vazia e vai sendo preenchida por cada spoke.
+
+// Mensagem isolada para envio ao serviço de cotacao (Padrão Splitter)
+typedef struct {
+    int id_correlacao;
+    char ativo[16];
+    double preco;
+    int ttl_ms;
+    struct timespec timestamp;
+    int status;
+} MensagemCotacao;
+
 typedef struct {
     int id_ordem;       // ID unico gerado pelo orquestrador
     char ativo1[16];    // Nome do primeiro par de moedas (ex: "ETH/USDT")

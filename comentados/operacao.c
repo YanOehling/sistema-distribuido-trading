@@ -93,6 +93,15 @@ int cotar(OrdemCompra *ordem) {
     int file_descriptor = conectar(PORTA_SPLITTER_AGGREGATOR);
     if (file_descriptor < 0) return -1;
 
+    // Aumentamos dinamicamente o timeout deste socket especifico.
+    // Como o Splitter-Aggregator faz multiplas tentativas internas (backoff),
+    // a operacao precisa esperar mais tempo para evitar um timeout prematuro.
+    struct timeval timeout;
+    int timeout_ms = COTACAO_MAX_TENTATIVAS * TIMEOUT_SISTEMA_MS + 1000;
+    timeout.tv_sec = timeout_ms / 1000;
+    timeout.tv_usec = (timeout_ms % 1000) * 1000;
+    setsockopt(file_descriptor, SOL_SOCKET, SO_RCVTIMEO, &timeout, sizeof(timeout));
+
     // Envia a OrdemCompra incompleta (apenas ativos) para o Splitter-Aggregator
     write(file_descriptor, ordem, sizeof(OrdemCompra));
     // Recebe de volta a OrdemCompra enriquecida com precos, TTL e timestamp

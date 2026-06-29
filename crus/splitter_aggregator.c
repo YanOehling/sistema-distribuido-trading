@@ -4,18 +4,16 @@
 #include <stdlib.h>
 #include <string.h>
 #include <unistd.h>
-#include <time.h>
-#include <pthread.h>
 #include <sys/socket.h>
 #include <netinet/in.h>
 #include <arpa/inet.h>
-#include <sys/time.h>
+#include <pthread.h>
 #include "config.h"
 
 // === STRUCT INTERNA DO SPLITTER ===
 typedef struct {
-    OrdemCompra requisicao;
-    OrdemCompra resposta;
+    MensagemCotacao requisicao;
+    MensagemCotacao resposta;
     int sucesso;
 } ArgSplitter;
 
@@ -42,9 +40,9 @@ void *cotar(void *arg) {
     }
 
     dados->resposta = dados->requisicao;
-    write(file_descriptor, &dados->resposta, sizeof(OrdemCompra));
-    int bytes_lidos = read(file_descriptor, &dados->resposta, sizeof(OrdemCompra));
-    if (bytes_lidos == (int)sizeof(OrdemCompra) && dados->resposta.status == STATUS_OK) {
+    write(file_descriptor, &dados->resposta, sizeof(MensagemCotacao));
+    int bytes_lidos = read(file_descriptor, &dados->resposta, sizeof(MensagemCotacao));
+    if (bytes_lidos == (int)sizeof(MensagemCotacao) && dados->resposta.status == STATUS_OK) {
         dados->sucesso = 1;
     }
 
@@ -69,13 +67,16 @@ void *atender_cliente(void *arg) {
         pthread_t t1, t2;
         ArgSplitter arg1, arg2;
 
-        arg1.requisicao = ordem;
+        memset(&arg1.requisicao, 0, sizeof(MensagemCotacao));
+        arg1.requisicao.id_correlacao = ordem.id_ordem;
+        strncpy(arg1.requisicao.ativo, ordem.ativo1, sizeof(arg1.requisicao.ativo) - 1);
 
-        arg2.requisicao = ordem;
-        strncpy(arg2.requisicao.ativo1, ordem.ativo2, sizeof(arg2.requisicao.ativo1) - 1);
+        memset(&arg2.requisicao, 0, sizeof(MensagemCotacao));
+        arg2.requisicao.id_correlacao = ordem.id_ordem;
+        strncpy(arg2.requisicao.ativo, ordem.ativo2, sizeof(arg2.requisicao.ativo) - 1);
 
         if (tentativa == 1) {
-            printf("ORDEM #%d — splitter: cotando %s e %s em paralelo\n",
+            printf("ORDEM #%d — splitter: enviando %s e %s em paralelo\n",
                    ordem.id_ordem, ordem.ativo1, ordem.ativo2);
         }
 
@@ -87,13 +88,13 @@ void *atender_cliente(void *arg) {
 
         if (arg1.sucesso && arg2.sucesso) {
             printf("ORDEM #%d — aggregator: ambas cotacoes recebidas\n", ordem.id_ordem);
-            ordem.preco1 = arg1.resposta.preco1;
-            ordem.preco2 = arg2.resposta.preco1;
+            ordem.preco1 = arg1.resposta.preco;
+            ordem.preco2 = arg2.resposta.preco;
             if (arg1.resposta.ttl_ms < arg2.resposta.ttl_ms)
                 ordem.ttl_ms = arg1.resposta.ttl_ms;
             else
                 ordem.ttl_ms = arg2.resposta.ttl_ms;
-            ordem.timestamp_cotacao = arg1.resposta.timestamp_cotacao;
+            ordem.timestamp_cotacao = arg1.resposta.timestamp;
             ordem.status = STATUS_OK;
             write(socket_cliente, &ordem, sizeof(OrdemCompra));
             close(socket_cliente);
