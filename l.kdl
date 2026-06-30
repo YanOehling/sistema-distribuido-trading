@@ -1,0 +1,14 @@
+layout {
+    pane_template name="default"
+    tab name="Meu Layout" {
+        pane split_direction="vertical" {
+            pane
+            pane
+        }
+        pane split_direction="vertical" {
+            pane
+            pane
+            pane
+        }
+    }
+}
