@@ -12,6 +12,7 @@
 #include <sys/time.h>
 #include "config.h"
 
+// === LISTA DE ATIVOS ===
 static const char *ativos[] = {
     "ETH/USDT", "USDT/ETH",
     "ETH/BRL",  "BRL/ETH",
@@ -22,11 +23,12 @@ static const char *ativos[] = {
 };
 static const int total_ativos = sizeof(ativos) / sizeof(ativos[0]);
 
+// === VARIAVEIS GLOBAIS DE CONTROLE ===
 pthread_mutex_t mutex_log;
 pthread_mutex_t mutex_id;
 int proximo_id = 1;
 
-// === CONECTAR ===
+// === REDE E CONEXAO ===
 int conectar(int porta) {
     int file_descriptor = socket(AF_INET, SOCK_STREAM, 0);
     struct sockaddr_in endereco;
@@ -35,6 +37,7 @@ int conectar(int porta) {
     endereco.sin_port = htons(porta);
     int tamanho_endereco = sizeof(endereco);
 
+    // Configura timeout do socket dependendo do servico
     struct timeval timeout;
     int timeout_ms = TIMEOUT_SISTEMA_MS;
     if (porta == PORTA_SPLITTER_AGGREGATOR) {
@@ -44,6 +47,7 @@ int conectar(int porta) {
     timeout.tv_usec = (timeout_ms % 1000) * 1000;
     setsockopt(file_descriptor, SOL_SOCKET, SO_RCVTIMEO, &timeout, sizeof(timeout));
 
+    // Realiza a conexao com o servidor
     int resultado = connect(file_descriptor, (struct sockaddr *)&endereco, tamanho_endereco);
     if (resultado == -1) {
         perror("ORDEM connect");
@@ -53,7 +57,7 @@ int conectar(int porta) {
     return file_descriptor;
 }
 
-// === MS DECORRIDOS ===
+// === CONTROLE DE TEMPO E TTL ===
 long ms_decorridos(struct timeval *inicio) {
     struct timeval agora;
     gettimeofday(&agora, NULL);
@@ -61,8 +65,8 @@ long ms_decorridos(struct timeval *inicio) {
          + (agora.tv_usec - inicio->tv_usec) / 1000L;
 }
 
-// === TTL VALIDO ===
 int ttl_valido(OrdemCompra *ordem, struct timeval *relogio_ttl) {
+    // Calcula tempo gasto e valida se o preco ainda esta valido
     long tempo = ms_decorridos(relogio_ttl);
     if (tempo >= ordem->ttl_ms) {
         printf("ORDEM #%d — TTL EXPIRADO (%ldms >= %dms)\n",
@@ -72,17 +76,19 @@ int ttl_valido(OrdemCompra *ordem, struct timeval *relogio_ttl) {
     return 1;
 }
 
-// === COTAR (via Splitter-Aggregator separado) ===
+// === COTAÇÃO (SPLITTER-AGGREGATOR) ===
 int cotar(OrdemCompra *ordem) {
     int file_descriptor = conectar(PORTA_SPLITTER_AGGREGATOR);
     if (file_descriptor < 0) return -1;
 
+    // Ajusta o timeout para cotação, pois o splitter pode fazer retries
     struct timeval timeout;
     int timeout_ms = COTACAO_MAX_TENTATIVAS * TIMEOUT_SISTEMA_MS + 1000;
     timeout.tv_sec = timeout_ms / 1000;
     timeout.tv_usec = (timeout_ms % 1000) * 1000;
     setsockopt(file_descriptor, SOL_SOCKET, SO_RCVTIMEO, &timeout, sizeof(timeout));
 
+    // Envia a ordem incompleta e aguarda resposta com os precos
     write(file_descriptor, ordem, sizeof(OrdemCompra));
     int bytes_lidos = read(file_descriptor, ordem, sizeof(OrdemCompra));
     close(file_descriptor);
@@ -93,17 +99,19 @@ int cotar(OrdemCompra *ordem) {
     return 0;
 }
 
-// === COMPRAR ATIVO ===
+// === COMPRAS ===
 StatusOperacao comprar_ativo(OrdemCompra *ordem, char *nome_ativo, double preco, int *recibo_saida) {
     int file_descriptor = conectar(PORTA_COMPRAS);
     if (file_descriptor < 0) return STATUS_FALHA;
 
+    // Prepara pacote da requisicao focado em apenas um ativo
     OrdemCompra requisicao = *ordem;
     strncpy(requisicao.ativo1, nome_ativo, sizeof(requisicao.ativo1) - 1);
     requisicao.preco1 = preco;
 
     printf("ORDEM #%d — enviando compra %s @ %.2f\n", ordem->id_ordem, nome_ativo, preco);
 
+    // Envia mensagem com ativo para o processo de Compras
     write(file_descriptor, &requisicao, sizeof(OrdemCompra));
     int bytes_lidos = read(file_descriptor, &requisicao, sizeof(OrdemCompra));
     if (bytes_lidos != sizeof(OrdemCompra)) {
@@ -111,6 +119,7 @@ StatusOperacao comprar_ativo(OrdemCompra *ordem, char *nome_ativo, double preco,
         return STATUS_FALHA;
     }
 
+    // Le a resposta do servico e pega o numero do recibo em caso de sucesso
     if (requisicao.status == STATUS_OK) {
         *recibo_saida = requisicao.id_recibo1;
         close(file_descriptor);
@@ -129,44 +138,87 @@ typedef struct {
     StatusOperacao status_resultado;
 } ArgCompra;
 
-// === THREAD COMPRAR ===
 void *thread_comprar(void *arg) {
     ArgCompra *dados = (ArgCompra *)arg;
     dados->status_resultado = comprar_ativo(&dados->ordem_ref, dados->nome_ativo, dados->preco, &dados->id_recibo);
     return NULL;
 }
 
-// === IMPRIMIR LOG ===
+// === IMPRESSÃO DO LOG ===
 void printar_log(OrdemCompra *ordem) {
     char *status_str;
     switch (ordem->status) {
         case STATUS_OK: status_str = "SUCESSO"; break;
         case STATUS_FALHA: status_str = "FALHA"; break;
         case STATUS_TTL_EXPIRADO: status_str = "TTL_EXPIRADO"; break;
+        case STATUS_FALHA_COTACAO: status_str = "FALHA_COTACAO"; break;
+        case STATUS_FALHA_RISCO: status_str = "FALHA_RISCO"; break;
+        case STATUS_REPROVADO_RISCO: status_str = "REPROVADO_RISCO"; break;
+        case STATUS_FALHA_COMPRAS: status_str = "FALHA_COMPRAS"; break;
         default: status_str = "DESCONHECIDO"; break;
     }
+    
+    // Mutex para evitar logs embaralhados
     pthread_mutex_lock(&mutex_log);
     printf("\n--- LOG #%d ---\n", ordem->id_ordem);
     printf("ativos   : %s | %s\n", ordem->ativo1, ordem->ativo2);
-    printf("precos   : %.2f | %.2f\n", ordem->preco1, ordem->preco2);
-    printf("ttl_ms   : %d\n", ordem->ttl_ms);
-    printf("score    : %d (%s)\n", ordem->score_risco,
-           ordem->risco_aprovado ? "APROVADO" : "REPROVADO");
-    printf("recibos  : #%d | #%d\n", ordem->id_recibo1, ordem->id_recibo2);
+
+    if (ordem->preco1 < 0.0 || ordem->preco2 < 0.0) {
+        printf("precos   : -- | --\n");
+    } else {
+        printf("precos   : %.2f | %.2f\n", ordem->preco1, ordem->preco2);
+    }
+
+    if (ordem->ttl_ms < 0) {
+        printf("ttl_ms   : --\n");
+    } else {
+        printf("ttl_ms   : %d\n", ordem->ttl_ms);
+    }
+
+    if (ordem->score_risco < 0) {
+        printf("score    : --\n");
+    } else {
+        printf("score    : %d (%s)\n", ordem->score_risco,
+               ordem->risco_aprovado == 1 ? "APROVADO" : "REPROVADO");
+    }
+
+    if (ordem->id_recibo1 <= 0 && ordem->id_recibo2 <= 0) {
+        printf("recibos  : --\n");
+    } else {
+        char recibo1_str[16];
+        char recibo2_str[16];
+
+        if (ordem->id_recibo1 <= 0) strcpy(recibo1_str, "--");
+        else sprintf(recibo1_str, "#%d", ordem->id_recibo1);
+
+        if (ordem->id_recibo2 <= 0) strcpy(recibo2_str, "--");
+        else sprintf(recibo2_str, "#%d", ordem->id_recibo2);
+
+        printf("recibos  : %s | %s\n", recibo1_str, recibo2_str);
+    }
+
     printf("status   : %s\n\n", status_str);
     pthread_mutex_unlock(&mutex_log);
 }
 
-
-// === PROCESSAR ORDEM ===
+// === ORQUESTRADOR (PROCESS MANAGER) ===
 void *processar_ordem(void *arg) {
     int id = *((int *)arg);
     free(arg);
 
+    // Estrutura inicial da OrdemCompra
     OrdemCompra ordem;
     memset(&ordem, 0, sizeof(OrdemCompra));
     ordem.id_ordem = id;
+    ordem.preco1 = -1.0;
+    ordem.preco2 = -1.0;
+    ordem.ttl_ms = -1;
+    ordem.score_risco = -1;
+    ordem.risco_aprovado = -1;
+    ordem.id_recibo1 = -1;
+    ordem.id_recibo2 = -1;
 
+    // Sorteia dois ativos diferentes para a transacao
     int idx1 = rand() % total_ativos;
     int idx2;
     do { idx2 = rand() % total_ativos; } while (idx2 == idx1);
@@ -175,9 +227,10 @@ void *processar_ordem(void *arg) {
 
     printf("ORDEM #%d — iniciada (%s e %s)\n", id, ordem.ativo1, ordem.ativo2);
 
+    // Etapa 1: Solicita cotacao da ordem
     int res_cotacao = cotar(&ordem);
     if (res_cotacao < 0) {
-        ordem.status = STATUS_FALHA;
+        ordem.status = STATUS_FALHA_COTACAO;
         printar_log(&ordem);
         return NULL;
     }
@@ -194,6 +247,7 @@ void *processar_ordem(void *arg) {
         return NULL;
     }
 
+    // Etapa 2: Solicita analise de risco
     printf("ORDEM #%d — enviando ao risco\n", id);
     int socket_risco = conectar(PORTA_RISCO);
     if (socket_risco < 0) {
@@ -202,19 +256,21 @@ void *processar_ordem(void *arg) {
         return NULL;
     }
 
+    // Envia ordem cotada para servico de risco
     write(socket_risco, &ordem, sizeof(OrdemCompra));
     int bytes_lidos = read(socket_risco, &ordem, sizeof(OrdemCompra));
     close(socket_risco);
 
     if (bytes_lidos != sizeof(OrdemCompra)) {
-        ordem.status = STATUS_FALHA;
+        ordem.status = STATUS_FALHA_RISCO;
         printar_log(&ordem);
         return NULL;
     }
 
+    // Verifica a aprovacao baseada no score recebido
     if (!ordem.risco_aprovado) {
         printf("ORDEM #%d — reprovada pelo risco (score=%d)\n", id, ordem.score_risco);
-        ordem.status = STATUS_FALHA;
+        ordem.status = STATUS_REPROVADO_RISCO;
         printar_log(&ordem);
         return NULL;
     }
@@ -226,6 +282,7 @@ void *processar_ordem(void *arg) {
         return NULL;
     }
 
+    // Etapa 3: Dispara as duas compras em paralelo (atomicidade)
     pthread_t t_compra1, t_compra2;
     ArgCompra argC1, argC2;
 
@@ -240,24 +297,26 @@ void *processar_ordem(void *arg) {
     pthread_create(&t_compra1, NULL, thread_comprar, &argC1);
     pthread_create(&t_compra2, NULL, thread_comprar, &argC2);
 
+    // Espera o resultado final de ambas as compras
     pthread_join(t_compra1, NULL);
     pthread_join(t_compra2, NULL);
 
+    // Tratamento de compensacao para transacoes parciais
     if (argC1.status_resultado != STATUS_OK && argC2.status_resultado != STATUS_OK) {
         printf("ORDEM #%d — falha nas duas compras\n", id);
-        ordem.status = STATUS_FALHA;
+        ordem.status = STATUS_FALHA_COMPRAS;
         printar_log(&ordem);
         return NULL;
     }
     if (argC1.status_resultado == STATUS_OK && argC2.status_resultado != STATUS_OK) {
         printf("ORDEM #%d — falha em %s -  %s\n VENDIDO COMO COMPENSAÇÃO.\n", id, ordem.ativo2, ordem.ativo1);
-        ordem.status = argC2.status_resultado;
+        ordem.status = (argC2.status_resultado == STATUS_TTL_EXPIRADO) ? STATUS_TTL_EXPIRADO : STATUS_FALHA_COMPRAS;
         printar_log(&ordem);
         return NULL;
     }
     if (argC1.status_resultado != STATUS_OK && argC2.status_resultado == STATUS_OK) {
         printf("ORDEM #%d — falha em %s -  %s\n VENDIDO COMO COMPENSAÇÃO.\n", id, ordem.ativo1, ordem.ativo2);
-        ordem.status = argC1.status_resultado;
+        ordem.status = (argC1.status_resultado == STATUS_TTL_EXPIRADO) ? STATUS_TTL_EXPIRADO : STATUS_FALHA_COMPRAS;
         printar_log(&ordem);
         return NULL;
     }
@@ -291,6 +350,7 @@ int main() {
     int i;
     pthread_t *threads = malloc(num_ordens * sizeof(pthread_t));
 
+    // Lança as ordens em threads independentes
     for (i = 0; i < num_ordens; i++) {
         int *id = malloc(sizeof(int));
         pthread_mutex_lock(&mutex_id);
@@ -299,6 +359,7 @@ int main() {
         pthread_create(&threads[i], NULL, processar_ordem, id);
     }
 
+    // Aguarda finalizacao do lote
     for (i = 0; i < num_ordens; i++) {
         pthread_join(threads[i], NULL);
     }

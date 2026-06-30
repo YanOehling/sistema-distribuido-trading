@@ -1,23 +1,22 @@
 // Grupo E — Yan Oehling, Raiden Igarashi, Enzo Custodio - INE5645 2026.1
-#ifndef CONFIG_H
-#define CONFIG_H
+#ifndef CONFIG_H_H
+#define CONFIG_H_H
 
 #include <time.h>
 
 // === CONFIGURACOES GERAIS ===
 
-// 1. Servicos (Portas e IP)
-#define IP_SERVIDOR                     "127.0.0.1" //loopback pra própria máquina
+// Servicos (Portas e IP)
+#define IP_SERVIDOR                     "127.0.0.1" 
 #define PORTA_SPLITTER_AGGREGATOR       8001
 #define PORTA_COTACAO                   8002
 #define PORTA_RISCO                     8003
 #define PORTA_COMPRAS                   8004
 
-
-// 2. Orquestrador (Operacao)
+// Operacao (Process Manager)
 #define TIMEOUT_SISTEMA_MS              2000
 
-// 3. Servico de Cotacao
+// Servico de Cotacao
 #define COTACAO_MAX_TENTATIVAS          3
 #define COTACAO_BACKOFF_BASE_MS         200
 #define COTACAO_LATENCIA_MIN_MS         100
@@ -26,13 +25,13 @@
 #define COTACAO_TTL_MAX_MS              5000
 #define COTACAO_TAXA_SUCESSO            80 // % 
 
-// 4. Servico de Risco
+// Servico de Risco
 #define RISCO_LATENCIA_MIN_MS           100
 #define RISCO_LATENCIA_MAX_MS           300
 #define RISCO_TAXA_SUCESSO              85 // % 
 #define RISCO_SCORE_MINIMO              30 // de 100
 
-// 5. Servico de Compras
+// Servico de Compras
 #define COMPRAS_LATENCIA_MIN_MS         100
 #define COMPRAS_LATENCIA_MAX_MS         300
 #define COMPRAS_TAXA_SUCESSO            80 // % 
@@ -41,12 +40,16 @@
 typedef enum {
     STATUS_OK = 0,
     STATUS_FALHA = 1,
-    STATUS_TTL_EXPIRADO = 2
+    STATUS_TTL_EXPIRADO = 2,
+    STATUS_FALHA_COTACAO = 3,
+    STATUS_FALHA_RISCO = 4,
+    STATUS_REPROVADO_RISCO = 5,
+    STATUS_FALHA_COMPRAS = 6
 } StatusOperacao;
 
 
 
-// Mensagem isolada para envio ao serviço de cotacao (Padrão Splitter)
+// Mensagem isolada para envio ao servico de cotacao (Padrao Splitter)
 typedef struct {
     int id_correlacao;
     char ativo[16];

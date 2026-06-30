@@ -1,74 +1,34 @@
-# Sistema de Trading Distribuido — INE5645 UFSC 2026.1
+## Protótipo de Sistema de Trading Distribuído — INE5645 UFSC 2026.1
 
-**Grupo E:** Yan Oehling, Raiden Igarashi, Enzo Custodio
+* Grupo E: Yan Oehling, Raiden Igarashi, Enzo Custodio.
 
-## Estrutura
+## Descrição do Projeto
+Este projeto é um protótipo de sistema de trading automatizado distribuído desenvolvido em linguagem C utilizando Sockets Berkeley nativos e concorrência com Pthreads. O sistema implementa um fluxo de ordens de compra, cada uma de 2 ativos, gerenciado pelo processo central Operacao, que integra outros 4 processos distribuídos independentes.
 
-```text
-├── cru/                  ← codigo limpo para apresentacao (comentarios minimos)
-│   ├── protocolo.h       ← struct Order compartilhada + defines
-│   ├── cotacao.c         ← servico de cotacao (porta 8001)
-│   ├── risco.c           ← servico de risco (porta 8002)
-│   ├── compras.c         ← servico de compras (porta 8003)
-│   ├── operacao.c        ← orquestrador / Process Manager
-│   └── Makefile
-└── comentado/            ← mesmo codigo com comentarios didaticos detalhados
-    ├── (mesmos arquivos)
-    └── Makefile
+Padrões de projeto de sistemas distribuídos utilizados:
+*   Process Manager (No processo principal "operacao.c")
+*   Splitter-Aggregator (No processo intermediário "splitter-agg.c" que acessa a Cotacao)
+*   Content Enricher (Aplicado em todos os microsserviços que tem contato com a Operacao)
+*   Retry (Implementado no Splitter Agreggator ao fazer as cotacoes com o processo Cotacao)
+
+## Compilação e Execução
+A compilação e execução do projeto requerem um compilador GCC compatível com a biblioteca de Pthreads POSIX (sistemas Linux/WSL).
+
+Execute no terminal pra compilar (gerando os arquivos compilados na pasta de saída `compilados/`):
+```bash
+make clean   // Remove compilados antigos
+make         // Compila e gera os novos binários
 ```
 
-Os codigos nas pastas `cru/` e `comentado/` sao **identicos** byte a byte em suas lógicas de execução.
-
-## Padroes Implementados
-
-| Padrao | Onde | Referencia |
-|---|---|---|
-| Process Manager (Hub-and-Spoke) | `operacao.c` | [EIP Process Manager](https://www.enterpriseintegrationpatterns.com/patterns/messaging/ProcessManager.html) |
-| Splitter-Aggregator (Scatter-Gather) | `operacao.c` → 2 threads paralelas → `cotacao.c` | [EIP Splitter](https://www.enterpriseintegrationpatterns.com/patterns/messaging/Sequencer.html) / [Aggregator](https://www.enterpriseintegrationpatterns.com/patterns/messaging/Aggregator.html) |
-| Content Enricher | `cotacao.c`, `risco.c`, `compras.c` | [EIP Content Enricher](https://www.enterpriseintegrationpatterns.com/patterns/messaging/DataEnricher.html) |
-
-## Fluxo (Process Manager Hub-and-Spoke)
-
-```text
-Usuario (trigger) → [operacao.c] ← Hub central
-                         │
-       ┌─────────────────┼──────────────────┐
-       │                 │                  │
-   [cotacao.c]       [risco.c]         [compras.c]
-    (spoke)           (spoke)            (spoke)
-```
-
-Os spokes NAO se comunicam entre si. Tudo passa pelo hub (Process Manager). A concorrência para múltiplos clientes é tratada via `Pthreads` nativas em C (`pthread_create`). Funções menores foram inseridas inline para uma leitura acadêmica sequencial mais simples e próxima dos laboratórios da disciplina.
-
-## Compilacao e Execucao
-
-Para rodar os serviços, utilize um ambiente Linux (ou WSL), pois são utilizados Sockets Berkeley nativos da API POSIX.
+Para o sistema funcionar, os quatro servidores devem estar rodando antes de iniciar a Operação. Abra terminais diferentes e execute cada processo:
 
 ```bash
-cd cru/   # ou cd comentado/
-make
+./compilados/splitter_aggregator  // Porta padrão: 8001
+./compilados/cotacao              // Porta padrão: 8002
+./compilados/risco                // Porta padrão: 8003
+./compilados/compras              // Porta padrão: 8004
 
-# Terminal 1
-./cotacao
-
-# Terminal 2
-./risco
-
-# Terminal 3
-./compras
-
-# Terminal 4
-./operacao
+./compilados/operacao             // Processo principal (Operação)
 ```
 
-## Configuracoes
-
-As principais configurações simuladas do protótipo podem ser alteradas no topo dos arquivos correspondentes (`#define`).
-
-| Constante | Arquivo | Padrao |
-|---|---|---|
-| `TAMANHO_BATCH` | `protocolo.h` | 4 ordens simultâneas |
-| `TIMEOUT_SCATTER_MS` | `operacao.c` | 2000ms (timeout das threads de cotação) |
-| `SCORE_MINIMO` | `risco.c` | 40 (probabilidade de passar) |
-| `TTL_MIN_MS / TTL_MAX_MS` | `cotacao.c` | 250-600ms (validade do preço) |
-| `LATENCIA_MIN_US / LATENCIA_MAX_US` | todos os .c | Varia (simula o delay de rede e processamento) |
+Ao iniciar o processo de Operação, digite no console o número de ordens paralelas que você queira disparar.

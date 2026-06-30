@@ -17,7 +17,7 @@ $(OUTDIR)/risco: risco.c config.h
 $(OUTDIR)/compras: compras.c config.h
 	$(CC) $(CFLAGS) -lpthread -o $@ $<
 
-$(OUTDIR)/splitter_aggregator: splitter_aggregator.c config.h
+$(OUTDIR)/splitter_aggregator: splitter-agg.c config.h
 	$(CC) $(CFLAGS) -lpthread -o $@ $<
 
 $(OUTDIR)/operacao: operacao.c config.h

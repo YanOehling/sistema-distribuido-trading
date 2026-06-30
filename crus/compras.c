@@ -12,18 +12,21 @@
 int proximo_recibo = 1;
 pthread_mutex_t mutex_recibo;
 
-// === ATENDER CLIENTE ===
+// === ATENDER CLIENTE (THREAD) ===
 void *atender_cliente(void *arg) {
     int socket_cliente = *((int *)arg);
     free(arg);
 
     OrdemCompra ordem;
+    // Le os dados da requisicao vindos do orquestrador
     int bytes_lidos = read(socket_cliente, &ordem, sizeof(OrdemCompra));
     if (bytes_lidos > 0) {
         printf("ORDEM #%d — compra recebida: %s @ %.2f\n", ordem.id_ordem, ordem.ativo1, ordem.preco1);
 
+        // Simula o tempo de latencia do mercado de ativos
         usleep((COMPRAS_LATENCIA_MIN_MS + rand() % (COMPRAS_LATENCIA_MAX_MS - COMPRAS_LATENCIA_MIN_MS)) * 1000);
 
+        // Simula problemas na execucao da compra
         if (rand() % 100 >= COMPRAS_TAXA_SUCESSO) {
             ordem.status = STATUS_FALHA;
             printf("ORDEM #%d — compra FALHOU em %s\n", ordem.id_ordem, ordem.ativo1);
@@ -32,8 +35,10 @@ void *atender_cliente(void *arg) {
             return NULL;
         }
 
+        // Garante acesso exclusivo a verificacao de TTL e ao recibo global
         pthread_mutex_lock(&mutex_recibo);
 
+        // Verifica o TTL no momento exato da compra final
         struct timespec agora;
         clock_gettime(CLOCK_REALTIME, &agora);
         long tempo_decorrido = (agora.tv_sec - ordem.timestamp_cotacao.tv_sec) * 1000L +
@@ -49,6 +54,7 @@ void *atender_cliente(void *arg) {
             return NULL;
         }
 
+        // Gera recibo unico para a operacao confirmada
         ordem.id_recibo1 = proximo_recibo++;
         pthread_mutex_unlock(&mutex_recibo);
 
@@ -56,6 +62,7 @@ void *atender_cliente(void *arg) {
         ordem.status = STATUS_OK;
         printf("ORDEM #%d — compra OK (recibo #%d)\n", ordem.id_ordem, ordem.id_recibo1);
 
+        // Informa orquestrador sobre o resultado final da transacao
         write(socket_cliente, &ordem, sizeof(OrdemCompra));
     }
 
@@ -63,9 +70,10 @@ void *atender_cliente(void *arg) {
     return NULL;
 }
 
-// === MAIN ===
+// === MAIN (SERVIDOR DE SOCKETS) ===
 int main() {
     srand(time(NULL));
+    // Inicializa o controle de acesso concorrente do sistema
     pthread_mutex_init(&mutex_recibo, NULL);
 
     int socket_servidor = socket(AF_INET, SOCK_STREAM, 0);
@@ -88,6 +96,7 @@ int main() {
         int socket_cliente = accept(socket_servidor, (struct sockaddr *)&endereco_cliente, &tamanho_endereco);
         if (socket_cliente < 0) continue;
 
+        // Aceita conexao e cria ponteiro dedicado a memoria local da nova thread
         int *ponteiro_socket = malloc(sizeof(int));
         *ponteiro_socket = socket_cliente;
 

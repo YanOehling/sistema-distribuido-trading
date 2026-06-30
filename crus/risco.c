@@ -10,16 +10,19 @@
 #include "config.h"
 
 
-// === ATENDER CLIENTE ===
+// === ATENDER CLIENTE (THREAD) ===
 void *atender_cliente(void *arg) {
     int socket_cliente = *((int *)arg);
     free(arg);
 
     OrdemCompra ordem;
+    // Aguarda e le a ordem enviada pelo cliente
     int bytes_lidos = read(socket_cliente, &ordem, sizeof(OrdemCompra));
     if (bytes_lidos > 0) {
+        // Aplica delay simulando o tempo de processamento
         usleep((RISCO_LATENCIA_MIN_MS + rand() % (RISCO_LATENCIA_MAX_MS - RISCO_LATENCIA_MIN_MS)) * 1000);
 
+        // Dispara falha injetada para simular instabilidade
         if (rand() % 100 >= RISCO_TAXA_SUCESSO) {
             ordem.status = STATUS_FALHA;
             ordem.risco_aprovado = 0;
@@ -29,6 +32,7 @@ void *atender_cliente(void *arg) {
             return NULL;
         }
 
+        // Calcula score de risco e determina a aprovacao
         ordem.score_risco = rand() % 101;
         ordem.risco_aprovado = (ordem.score_risco >= RISCO_SCORE_MINIMO) ? 1 : 0;
         ordem.status = ordem.risco_aprovado ? STATUS_OK : STATUS_FALHA;
@@ -37,13 +41,14 @@ void *atender_cliente(void *arg) {
                ordem.id_ordem, ordem.score_risco,
                ordem.risco_aprovado ? "APROVADA" : "REPROVADA");
 
+        // Envia de volta a resposta enriquecida
         write(socket_cliente, &ordem, sizeof(OrdemCompra));
     }
     close(socket_cliente);
     return NULL;
 }
 
-// === MAIN ===
+// === MAIN (SERVIDOR DE SOCKETS) ===
 int main() {
     srand(time(NULL));
 
@@ -56,11 +61,14 @@ int main() {
     endereco.sin_addr.s_addr = htonl(INADDR_ANY);
     endereco.sin_port = htons(PORTA_RISCO);
     int tamanho = sizeof(endereco);
+    
+    // Vincula configuracoes de porta e comeca a ouvir
     bind(socket_servidor, (struct sockaddr *)&endereco, tamanho);
     listen(socket_servidor, 10);
 
     printf("Risco aguardando na porta %d... (sucesso: %d%%)\n", PORTA_RISCO, RISCO_TAXA_SUCESSO);
 
+    // Servidor opera em laco infinito, distribuindo conexoes
     while (1) {
         struct sockaddr_in endereco_cliente;
         socklen_t tamanho_endereco = sizeof(endereco_cliente);
@@ -70,6 +78,7 @@ int main() {
         int *ponteiro_socket = malloc(sizeof(int));
         *ponteiro_socket = socket_cliente;
 
+        // Repassa execucao ao contexto da thread local
         pthread_t thread;
         pthread_create(&thread, NULL, atender_cliente, ponteiro_socket);
         pthread_detach(thread);

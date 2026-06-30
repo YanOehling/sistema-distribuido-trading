@@ -17,7 +17,7 @@ typedef struct {
     int sucesso;
 } ArgSplitter;
 
-// === THREAD SPLITTER ===
+// === THREAD SPLITTER (COTAÇÃO INDIVIDUAL) ===
 void *cotar(void *arg) {
     ArgSplitter *dados = (ArgSplitter *)arg;
     dados->sucesso = 0;
@@ -29,6 +29,7 @@ void *cotar(void *arg) {
     endereco.sin_port = htons(PORTA_COTACAO);
     int tamanho_endereco = sizeof(endereco);
 
+    // Aplica limitacao de timeout para transacoes lentas da rede
     struct timeval timeout;
     timeout.tv_sec = TIMEOUT_SISTEMA_MS / 1000;
     timeout.tv_usec = (TIMEOUT_SISTEMA_MS % 1000) * 1000;
@@ -50,7 +51,7 @@ void *cotar(void *arg) {
     return NULL;
 }
 
-// === ATENDER CLIENTE (SPLITTER/AGGREGATOR) ===
+// === ATENDER CLIENTE (ORQUESTRADOR) ===
 void *atender_cliente(void *arg) {
     int socket_cliente = *((int *)arg);
     free(arg);
@@ -62,11 +63,13 @@ void *atender_cliente(void *arg) {
         return NULL;
     }
 
+    // === RETRY PATTERN (MAX TENTATIVAS) ===
     int tentativa;
     for (tentativa = 1; tentativa <= COTACAO_MAX_TENTATIVAS; tentativa++) {
         pthread_t t1, t2;
         ArgSplitter arg1, arg2;
 
+        // === FASE SPLITTER ===
         memset(&arg1.requisicao, 0, sizeof(MensagemCotacao));
         arg1.requisicao.id_correlacao = ordem.id_ordem;
         strncpy(arg1.requisicao.ativo, ordem.ativo1, sizeof(arg1.requisicao.ativo) - 1);
@@ -80,14 +83,19 @@ void *atender_cliente(void *arg) {
                    ordem.id_ordem, ordem.ativo1, ordem.ativo2);
         }
 
+        // Dispara as consultas isoladas simultaneamente (Fan-Out)
         pthread_create(&t1, NULL, cotar, &arg1);
         pthread_create(&t2, NULL, cotar, &arg2);
 
+        // === FASE AGGREGATOR ===
+        // Trava execucao agregando os retornos isolados (Wait-for-All)
         pthread_join(t1, NULL);
         pthread_join(t2, NULL);
 
         if (arg1.sucesso && arg2.sucesso) {
             printf("ORDEM #%d — aggregator: ambas cotacoes recebidas\n", ordem.id_ordem);
+            
+            // Mescla os dados das diferentes cotacoes em uma unica struct
             ordem.preco1 = arg1.resposta.preco;
             ordem.preco2 = arg2.resposta.preco;
             if (arg1.resposta.ttl_ms < arg2.resposta.ttl_ms)
@@ -101,10 +109,13 @@ void *atender_cliente(void *arg) {
             return NULL;
         }
 
+        // === EXPONENTIAL BACKOFF ===
         if (tentativa < COTACAO_MAX_TENTATIVAS) {
             int backoff = COTACAO_BACKOFF_BASE_MS * (1 << (tentativa - 1));
             printf("ORDEM #%d — aggregator falhou (timeout). Tentativa %d/%d. Retrying em %dms (backoff exponencial)...\n",
                    ordem.id_ordem, tentativa, COTACAO_MAX_TENTATIVAS, backoff);
+            
+            // Pausa execucao antes de nova tentativa exponencial
             usleep(backoff * 1000);
         }
     }
